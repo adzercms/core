@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace AdzerCMS\Core\Tests\Notice;
 
+use AdzerCMS\Contracts\Notice\BotGateway;
 use AdzerCMS\Core\Account\ContactKind;
+use AdzerCMS\Core\Entity\ConnectedService;
 use AdzerCMS\Core\Entity\Notice;
 use AdzerCMS\Core\Entity\User;
+use AdzerCMS\Core\Module\Switches;
 use AdzerCMS\Core\Notice\CoreEvent;
 use AdzerCMS\Core\Notice\Journal;
 use AdzerCMS\Core\Notice\MailChannel;
 use AdzerCMS\Core\Notice\MailTransport;
 use AdzerCMS\Core\Notice\Notifier;
 use AdzerCMS\Core\Notice\QuietHours;
+use AdzerCMS\Core\Notice\Secret;
 use AdzerCMS\Core\Notice\Status;
 use AdzerCMS\Core\Repository\NoticeRepository;
 use AdzerCMS\Core\Setting\Brand;
@@ -20,6 +24,7 @@ use AdzerCMS\Core\Setting\Toggle;
 use AdzerCMS\Core\Tests\Accounts;
 use AdzerCMS\Core\Tests\Configuration;
 use AdzerCMS\Core\Tests\Delivery;
+use AdzerCMS\Core\Tests\Notice\Fixture\Chime\ChimeGateway;
 use AdzerCMS\Core\Tests\Notice\Fixture\Flare\FlareChannel;
 use AdzerCMS\Core\Tests\Notice\Fixture\NoticeController;
 use AdzerCMS\Core\Tests\Notice\Fixture\Relay\RelayGateway;
@@ -405,6 +410,33 @@ final class NotifierTest extends SchemaTestCase
         self::assertSame('', $this->notices(), 'a released letter goes once');
     }
 
+    #[Group('ACMS-CORE-0131')]
+    public function testReleaseCutShortGoesOnWithTheRest(): void
+    {
+        $clock = self::mockTime(self::NIGHT);
+        $this->configure(self::QUIET + [ChimeGateway::SETTINGS.Switches::ENABLED => '1', ChimeGateway::SETTINGS.BotGateway::TOKEN => 'chime-token']);
+        foreach (['chime-1', 'chime-2'] as $at => $profile) {
+            $user = $this->record('7999123456'.$at);
+            $this->em->persist(new ConnectedService($user, ChimeGateway::SERVICE, $profile, null));
+            $this->em->flush();
+            self::service(Notifier::class)->message($user, 'Backup', 'Backup is done');
+        }
+        $clock->sleep(8 * 3600);
+        $gateway = self::service(ChimeGateway::class);
+
+        $gateway->crashesAt = 'chime-2';
+        try {
+            $this->notices();
+            self::fail('the run is not cut short');
+        } catch (\DomainException) {
+            $gateway->crashesAt = null;
+        }
+        $this->em->clear();
+
+        self::assertSame('notices sent: 1, failed: 0', $this->notices());
+        self::assertSame(['chime-1', 'chime-2'], array_column($gateway->sent, 0));
+    }
+
     #[Group('ACMS-CORE-1077')]
     #[Group('ACMS-CORE-0171')]
     public function testContactKnowsNoQuiet(): void
@@ -414,6 +446,26 @@ final class NotifierTest extends SchemaTestCase
 
         self::assertSame(self::SENT, $this->contact('guest@example.org'));
         self::assertEmailCount(1);
+    }
+
+    #[Group('ACMS-CORE-1077')]
+    #[Group('ACMS-CORE-1259')]
+    public function testSecretGoesPastQuietAndMutedChannelAndStaysOutOfJournal(): void
+    {
+        self::mockTime(self::NIGHT);
+        $this->configure(self::MAIL + self::QUIET);
+        $user = $this->mute($this->record('+7 900 111-22-33', 'owner@example.org'));
+        $notifier = self::service(Notifier::class);
+
+        $issued = $notifier->notifyMail($user, CoreEvent::PasswordIssued, ['password' => new Secret('p<a>"ss')]) ?? self::fail('the issued password is not sent');
+        self::assertSame(Status::Sent, $issued->getStatus());
+        self::assertStringContainsString('p<a>"ss', $this->letterText());
+        self::assertStringNotContainsString('p<a>"ss', $issued->getBody());
+
+        $link = $notifier->mail('guest@example.org', CoreEvent::Message, ['subject' => 'Invitation', 'text' => new Secret('https://example.org/key')]) ?? self::fail('the message is not sent');
+        self::assertSame(Status::Sent, $link->getStatus());
+        self::assertSame('https://example.org/key', $this->letterText());
+        self::assertStringNotContainsString('key', $link->getBody());
     }
 
     #[Group('ACMS-CORE-0132')]
@@ -480,7 +532,13 @@ final class NotifierTest extends SchemaTestCase
         self::assertSame('smtps://smtp.example.org', (string) $transport->create(Dsn::fromString(MailTransport::DSN)), 'the SMTPS port takes implicit TLS');
 
         $this->configure([MailChannel::PORT => '587']);
-        self::assertSame('smtp://smtp.example.org:587', (string) $transport->create(Dsn::fromString(MailTransport::DSN)));
+        $submission = $transport->create(Dsn::fromString(MailTransport::DSN));
+        self::assertSame('smtp://smtp.example.org:587', (string) $submission);
+        self::assertTrue($submission instanceof EsmtpTransport && $submission->isTlsRequired(), 'the password never goes without TLS');
+
+        $this->configure([MailChannel::LOGIN => '']);
+        $relay = $transport->create(Dsn::fromString(MailTransport::DSN));
+        self::assertFalse($relay instanceof EsmtpTransport && $relay->isTlsRequired(), 'a relay without a login works without TLS');
     }
 
     private function message(User $user, string $subject, string $text, string $item = ''): string

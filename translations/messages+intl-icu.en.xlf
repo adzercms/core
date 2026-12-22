@@ -895,6 +895,12 @@
         <target>The package {package} already has an operation in progress</target>
       </segment>
     </unit>
+    <unit id="core.module.refusal.provider">
+      <segment>
+        <source>core.module.refusal.provider</source>
+        <target>The module {package} needs one of the modules: {packages}</target>
+      </segment>
+    </unit>
     <unit id="core.module.refusal.sources">
       <segment>
         <source>core.module.refusal.sources</source>
@@ -1457,6 +1463,12 @@
       <segment>
         <source>core.setting.decimal</source>
         <target>{field}: a number is required</target>
+      </segment>
+    </unit>
+    <unit id="core.setting.email">
+      <segment>
+        <source>core.setting.email</source>
+        <target>{field} takes an email address</target>
       </segment>
     </unit>
     <unit id="core.setting.footer">

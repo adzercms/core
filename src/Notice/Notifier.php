@@ -18,6 +18,8 @@ use function Symfony\Component\Clock\now;
 
 final class Notifier
 {
+    private const HIDDEN = '••••••';
+
     public function __construct(
         private readonly Channels $channels,
         private readonly NoticeRepository $notices,
@@ -61,11 +63,11 @@ final class Notifier
      *
      * @return list<Notice>
      */
-    public function each(array $users, Event $event, array $context, ?string $item = null, ?Channel $only = null): array
+    public function each(array $users, Event $event, array $context, ?string $item = null, ?Channel $only = null, ?\DateTimeImmutable $window = null): array
     {
         $notices = [];
         foreach ($this->channels->reachingEach($users, $only) as $at => $reaching) {
-            $notice = $this->reach($users[$at], $reaching, $event, $context, self::idempotency($event, (string) $users[$at]->getId(), $item, null), $event->awaited());
+            $notice = $this->reach($users[$at], $reaching, $event, $context, self::idempotency($event, (string) $users[$at]->getId(), $item, $window), $event->awaited());
             if (null !== $notice) {
                 $notices[] = $notice;
             }
@@ -123,8 +125,8 @@ final class Notifier
             } else {
                 $this->send($channel, $notice, $notice->letter());
             }
+            $this->em->flush();
         }
-        $this->em->flush();
 
         return $deferred;
     }
@@ -148,15 +150,16 @@ final class Notifier
             return null;
         }
 
-        $quiet = !$awaited && $this->quiet->holds();
+        $secrets = array_map(static fn (Secret $secret): string => $secret->value, array_filter($context, static fn (mixed $value): bool => $value instanceof Secret));
+        $quiet = !$awaited && [] === $secrets && $this->quiet->holds();
         $last = null;
         foreach ($reaching as [$channel, $recipient]) {
             $letter = $this->language->speak($user, fn (): Letter => $this->places->notice(
                 $event->key(),
                 $channel->markup(),
-                fn (): Letter => $this->letter($channel, $event, $context + ['user' => $user], $attachments),
+                fn (): Letter => $this->letter($channel, $event, $secrets + $context + ['user' => $user], $attachments),
             ));
-            $last = new Notice($user, $event->key(), $channel->key(), $recipient, $letter->text);
+            $last = new Notice($user, $event->key(), $channel->key(), $recipient, strtr($letter->text, array_fill_keys($secrets, self::HIDDEN)));
             $this->em->persist($last);
             if ($quiet) {
                 $last->defer($letter);
