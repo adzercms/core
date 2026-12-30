@@ -28,7 +28,8 @@ final class TextPlacesTest extends SchemaTestCase
 
     private const DOMAIN = 'messages';
     private const DAY = '2026-12-01 10:00:00';
-    private const CURRENT = '/admin/users?tab=notes';
+    private const CURRENT = '/fixture/places?tab=notes';
+    private const FORMER = '/fixture/former?tab=notes';
 
     #[Group('ACMS-CORE-1216')]
     #[Group('ACMS-CORE-1217')]
@@ -43,6 +44,7 @@ final class TextPlacesTest extends SchemaTestCase
         $this->admin();
         $this->client->request('GET', self::CABINET.'/fixture/places');
         $this->fragment(self::CABINET.'/fixture/places', self::CABINET.self::CURRENT);
+        $this->fragment(self::CABINET.'/fixture/places', self::CABINET.self::FORMER);
 
         self::assertSame(self::sorted([
             ...self::shown(PlaceKind::Page, 'fixture_places', '/fixture/places', false),
@@ -90,10 +92,31 @@ final class TextPlacesTest extends SchemaTestCase
         ], $this->places());
     }
 
+    #[Group('ACMS-CORE-1385')]
+    public function testSweepDropsThePagesWhoseRouteIsGoneAndKeepsTheLetters(): void
+    {
+        $day = new \DateTimeImmutable(self::DAY);
+        $letter = CoreEvent::PasswordReset->key();
+        self::confirm('fixture_places', '/fixture/places', false, ['a'], $day);
+        self::confirm('fixture_former', '/fixture/former', false, ['a', 'b'], $day);
+        $places = self::service(TextPlaceRepository::class);
+        $places->confirm(PlaceKind::Part, 'fixture_places', 'fixture_former', '/fixture/former', false, [[self::DOMAIN, 'c']], $day);
+        $places->confirm(PlaceKind::Letter, $letter, null, null, false, [[self::DOMAIN, 'a']], $day);
+
+        $sweep = self::command('adzercms:sweep');
+        $sweep->execute([]);
+
+        self::assertStringContainsString('places of texts removed: 3', $sweep->getDisplay());
+        self::assertSame(self::sorted([
+            [self::DOMAIN, 'a', 'letter', $letter, null, false],
+            [self::DOMAIN, 'a', 'page', 'fixture_places', '/fixture/places', false],
+        ]), $this->places());
+    }
+
     /** @param list<string> $messages */
     private static function confirm(string $place, string $url, bool $site, array $messages, \DateTimeImmutable $now): void
     {
-        self::service(TextPlaceRepository::class)->confirm(PlaceKind::Page, $place, $url, $site, array_map(static fn (string $message): array => [self::DOMAIN, $message], $messages), $now);
+        self::service(TextPlaceRepository::class)->confirm(PlaceKind::Page, $place, $place, $url, $site, array_map(static fn (string $message): array => [self::DOMAIN, $message], $messages), $now);
     }
 
     /** @return list<array{string, string, string, string, ?string, bool}> */
