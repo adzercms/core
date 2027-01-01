@@ -6,6 +6,7 @@ namespace AdzerCMS\Core\Tests\Captcha\Fixture\Ward;
 
 use AdzerCMS\Contracts\Captcha\CaptchaService;
 use AdzerCMS\Contracts\Captcha\Key;
+use AdzerCMS\Contracts\Captcha\Size;
 use AdzerCMS\Core\Module\Switches;
 
 final class WardCaptcha implements CaptchaService
@@ -15,6 +16,7 @@ final class WardCaptcha implements CaptchaService
     public const FIELD = 'ward-token';
     public const SITE = 'ward-site';
     public const REFUSED = 'bad-secret';
+    public const HEIGHT = 90;
 
     /** @return array<string, string> */
     public static function enabled(): array
@@ -35,6 +37,11 @@ final class WardCaptcha implements CaptchaService
     public function api(): string
     {
         return 'ward';
+    }
+
+    public function sizes(): array
+    {
+        return [new Size(300, self::HEIGHT)];
     }
 
     public function origins(): array
