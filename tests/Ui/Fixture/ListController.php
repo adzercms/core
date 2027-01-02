@@ -128,10 +128,10 @@ final class ListController
             creation: $creation,
             refusal: $request->query->has('refused') ? t(self::REFUSAL) : null);
 
-        return new Response($twig->createTemplate($template)->render($context + [
-            'table' => $table,
-            'rows' => $request->query->count() > 0 ? [] : self::ROWS,
-        ]));
+        $rows = $request->query->count() > 0 ? [] : self::ROWS;
+        $table->total(\count($rows));
+
+        return new Response($twig->createTemplate($template)->render($context + ['table' => $table, 'rows' => $rows]));
     }
 
     #[Route('/fixture/list/order', name: 'fixture_list_order', methods: ['POST'])]

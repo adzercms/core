@@ -21,6 +21,7 @@ final class Table
     public const SIZE = 50;
     public const ROWS = 'rows';
     public const RECORD = 'record';
+    public const TITLED = 'List-Search';
 
     /** @var array<string, string> */
     private array $values = [];
@@ -28,6 +29,9 @@ final class Table
     private bool $searched = false;
 
     public private(set) int $total = 0;
+
+    // ACMS-UI-0314
+    public private(set) bool $titled = false;
 
     /**
      * @param list<Column>               $columns
@@ -163,8 +167,14 @@ final class Table
             $taken,
         );
         $table->values = self::values($request, $filters, $id);
+        $table->titled = $request->headers->has(self::TITLED);
 
         return $table;
+    }
+
+    public function title(): void
+    {
+        $this->titled = true;
     }
 
     /**
